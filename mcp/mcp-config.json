@@ -1,0 +1,10 @@
+{
+  "mcpServers": {
+    "apify-ironclad-data": {
+      "url": "https://mcp.apify.com?tools=ironclad-data/multi-ats-jobs-scraper,ironclad-data/sam-gov-contracts-scraper,ironclad-data/apple-app-store-scraper",
+      "headers": {
+        "Authorization": "Bearer YOUR_APIFY_TOKEN"
+      }
+    }
+  }
+}

@@ -1,0 +1,290 @@
+{
+  "name": "SAM.gov daily RFP alerts",
+  "nodes": [
+    {
+      "parameters": {
+        "content": "## Setup\n1. **Apify credential:** open the HTTP Request node, set **Authentication** to *Generic Credential Type* -> *Header Auth*, and create a credential named **Apify API token** with Name = `Authorization` and Value = `Bearer <YOUR_APIFY_TOKEN>` (Apify Console > Settings > API & Integrations). The token is stored encrypted in n8n, not in the workflow JSON.\n2. Edit the JSON body filters to fit your targets.\n3. **Slack:** open the *Post new items to Slack* node, connect your Slack credential and pick a channel. Prefer email or a webhook? See the note on the right.\n4. Adjust the schedule time; set the timezone under Workflow settings > Timezone.\n\n## What it does\nEvery morning, fetch SAM.gov opportunities posted in the last 7 days (postedWithinDays: 7) for your NAICS codes and set-asides, including response deadlines and contracting officer contacts. No SAM.gov API key needed. Change postedWithinDays to 1 after the first run if you only want same-day notices; deduplication already prevents repeat alerts.\n\nThe first run looks back 7 days so you immediately see real results. A Code node remembers every `noticeId` it has already alerted on (workflow static data), so daily runs only forward new opportunities. If nothing is new, the workflow ends quietly.\n\nActor: https://apify.com/ironclad-data/sam-gov-contracts-scraper",
+        "height": 560,
+        "width": 480,
+        "color": 5
+      },
+      "id": "c16b6d56-f79f-4cb6-a92d-a321c8bc043f",
+      "name": "Setup notes",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -480,
+        -140
+      ]
+    },
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "days",
+              "daysInterval": 1,
+              "triggerAtHour": 8,
+              "triggerAtMinute": 0
+            }
+          ]
+        }
+      },
+      "id": "b447dfcc-12e1-4705-a56b-b352aef3040e",
+      "name": "Every day at 08:00",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        0,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://ironclad-data-1--sam-gov-contracts-scraper.apify.actor/opportunities",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "{\n  \"naicsCodes\": [\n    \"541512\",\n    \"541519\"\n  ],\n  \"setAsideCodes\": [\n    \"SBA\",\n    \"8A\",\n    \"SDVOSBC\"\n  ],\n  \"noticeTypes\": [\n    \"o\",\n    \"k\",\n    \"p\",\n    \"r\"\n  ],\n  \"postedWithinDays\": 7,\n  \"maxOpportunities\": 100\n}",
+        "options": {
+          "timeout": 120000
+        },
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth"
+      },
+      "id": "dd597210-dfb6-4375-aad3-70cc11f56c6e",
+      "name": "SAM.gov Standby /opportunities",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        240,
+        0
+      ],
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "",
+          "name": "Apify API token"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "fieldToSplitOut": "opportunities",
+        "options": {}
+      },
+      "id": "e8cfc6bc-4ef9-4378-aa8f-afbb811b227f",
+      "name": "Split records",
+      "type": "n8n-nodes-base.splitOut",
+      "typeVersion": 1,
+      "position": [
+        480,
+        0
+      ],
+      "alwaysOutputData": true
+    },
+    {
+      "parameters": {
+        "jsCode": "// One item per opportunity. Build a compact alert line.\nreturn $input.all().filter(({ json: o }) => Boolean(o.noticeId || o.title)).map(({ json: o }) => {\n  const due = o.responseDeadline ? o.responseDeadline.slice(0, 10) : 'n/a';\n  const place = [o.placeOfPerformanceCity, o.placeOfPerformanceState].filter(Boolean).join(', ') || 'n/a';\n  const contact = [o.pointOfContactName, o.pointOfContactEmail].filter(Boolean).join(' ') || 'n/a';\n  return { json: {\n    noticeId: o.noticeId, solicitationNumber: o.solicitationNumber, title: o.title, noticeType: o.noticeType,\n    department: o.department, subTier: o.subTier, naicsCodes: o.naicsCodes, setAside: o.setAside,\n    postedAt: o.postedAt, responseDeadline: o.responseDeadline, place,\n    pointOfContactName: o.pointOfContactName, pointOfContactEmail: o.pointOfContactEmail, pointOfContactPhone: o.pointOfContactPhone, uiUrl: o.uiUrl,\n    alertLine: o.title + ' | ' + o.noticeType + ' | ' + o.department + (o.subTier ? ' / ' + o.subTier : '') + ' | NAICS ' + ((o.naicsCodes || []).join(', ') || 'n/a') + ' | ' + (o.setAside || 'No set-aside') + ' | due ' + due + ' | ' + place + ' | contact ' + contact + ' | ' + o.uiUrl,\n  } };\n});"
+      },
+      "id": "11ae7b24-c3fa-4431-a8e1-693b825045d0",
+      "name": "Format alert lines",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        720,
+        0
+      ],
+      "alwaysOutputData": true
+    },
+    {
+      "parameters": {
+        "jsCode": "// Deduplicate across daily runs using workflow static data, keyed by noticeId.\n// Only records not alerted on before are passed on; entries older than 60 days are pruned.\nconst staticData = $getWorkflowStaticData('global');\nstaticData.seen = staticData.seen || {};\nconst seen = staticData.seen;\nconst now = Date.now();\nconst MAX_AGE_MS = 60 * 24 * 60 * 60 * 1000;\nfor (const [id, ts] of Object.entries(seen)) {\n  if (now - ts > MAX_AGE_MS) delete seen[id];\n}\nconst fresh = [];\nconst batch = new Set();\nfor (const item of $input.all()) {\n  const r = item.json || {};\n  const id = r.noticeId !== undefined && r.noticeId !== null ? String(r.noticeId) : '';\n  if (!id || !r.alertLine) continue; // skip empty placeholder items\n  if (seen[id] || batch.has(id)) continue;\n  batch.add(id);\n  fresh.push({ json: r });\n}\nfor (const id of batch) seen[id] = now;\nstaticData.lastRunAt = new Date(now).toISOString();\nif (fresh.length === 0) {\n  return [{ json: { newCount: 0, message: 'No new opportunities today.' } }];\n}\nreturn fresh.map((it) => ({ json: { ...it.json, newCount: fresh.length } }));\n"
+      },
+      "id": "76f94257-e504-4473-b355-7c6c317137e3",
+      "name": "Keep only new opportunities",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        960,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "b114cf63-5ffa-462f-831f-8b655d48eff1",
+              "leftValue": "={{ $json.newCount }}",
+              "rightValue": 0,
+              "operator": {
+                "type": "number",
+                "operation": "gt"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "43b24907-2a80-4754-acb5-b8bbb7c35dee",
+      "name": "Any new results?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        1180,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "select": "channel",
+        "channelId": {
+          "__rl": true,
+          "value": "#alerts",
+          "mode": "name"
+        },
+        "text": "={{ $json.alertLine }}",
+        "otherOptions": {}
+      },
+      "id": "ca67c4cc-a325-4f43-9551-341a563d71a2",
+      "name": "Post new items to Slack",
+      "type": "n8n-nodes-base.slack",
+      "typeVersion": 2.3,
+      "position": [
+        1420,
+        -100
+      ],
+      "credentials": {
+        "slackApi": {
+          "id": "",
+          "name": "Slack account"
+        }
+      }
+    },
+    {
+      "parameters": {},
+      "id": "243bc64c-8512-4c8b-b334-3ed5065025c5",
+      "name": "No new results today",
+      "type": "n8n-nodes-base.noOp",
+      "typeVersion": 1,
+      "position": [
+        1420,
+        100
+      ]
+    },
+    {
+      "parameters": {
+        "content": "## Other destinations\nReplace **Post new items to Slack** with:\n- **Gmail** / **Send Email** node: Subject e.g. `New opportunities`, Message `={{ $json.alertLine }}`\n- **HTTP Request** node posting to any webhook (Discord, Teams, your API): Body `={{ { text: $json.alertLine } }}`\n\nTip: to send one digest message instead of one per item, add a Code node before Slack that joins all `alertLine`s with `\\n`.",
+        "height": 300,
+        "width": 420,
+        "color": 4
+      },
+      "id": "027e3dac-9e49-4c53-ad4b-4cc339d2c355",
+      "name": "Delivery alternatives",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        1400,
+        -440
+      ]
+    }
+  ],
+  "connections": {
+    "Every day at 08:00": {
+      "main": [
+        [
+          {
+            "node": "SAM.gov Standby /opportunities",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "SAM.gov Standby /opportunities": {
+      "main": [
+        [
+          {
+            "node": "Split records",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Split records": {
+      "main": [
+        [
+          {
+            "node": "Format alert lines",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Format alert lines": {
+      "main": [
+        [
+          {
+            "node": "Keep only new opportunities",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Keep only new opportunities": {
+      "main": [
+        [
+          {
+            "node": "Any new results?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Any new results?": {
+      "main": [
+        [
+          {
+            "node": "Post new items to Slack",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "No new results today",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "pinData": {},
+  "meta": {
+    "templateCredsSetupCompleted": false
+  }
+}
