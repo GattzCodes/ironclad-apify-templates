@@ -1,0 +1,159 @@
+{
+  "name": "Ironclad Data — Weekly LinkedIn Ad Library Competitor Monitor → Sheets & Slack",
+  "nodes": [
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "weeks",
+              "weeksInterval": 1,
+              "triggerAtDay": [
+                1
+              ],
+              "triggerAtHour": 8,
+              "triggerAtMinute": 0
+            }
+          ]
+        }
+      },
+      "id": "schedule-trigger",
+      "name": "Weekly Monday 8am Trigger",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        220,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://ironclad-data-1--linkedin-ad-library-scraper.apify.actor/search",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "{\n  \"advertisers\": [\n    \"Stripe\",\n    \"HubSpot\",\n    \"Datadog\"\n  ],\n  \"countries\": [\n    \"US\",\n    \"DE\"\n  ],\n  \"dateOption\": \"last-30-days\",\n  \"maxAds\": 40,\n  \"includeDetails\": true\n}",
+        "options": {
+          "timeout": 120000
+        }
+      },
+      "id": "fetch-linkedin-ads",
+      "name": "Scrape LinkedIn Ad Library (Standby)",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        460,
+        300
+      ],
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "REPLACE_WITH_APIFY_HEADER_AUTH_ID",
+          "name": "Apify Bearer Token"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "const staticData = $getWorkflowStaticData('global');\nconst seen = new Set(staticData.seenAdIds || []);\nconst items = $input.first().json.items || [];\nconst fresh = [];\n\nfor (const ad of items) {\n  if (!ad.adId || seen.has(ad.adId)) continue;\n  seen.add(ad.adId);\n  fresh.push({\n    json: {\n      adId: ad.adId,\n      advertiserName: ad.advertiserName || '',\n      paidBy: ad.paidBy || '',\n      adFormat: ad.adFormat || '',\n      headline: ad.headline || '',\n      adCopy: (ad.adCopy || '').slice(0, 500),\n      cta: ad.cta || '',\n      activeDays: ad.activeDays ?? '',\n      impressionsRange: ad.impressionsRange || '',\n      landingPageUrl: ad.landingPageUrl || '',\n      adUrl: ad.adUrl || '',\n      scrapedAt: ad.scrapedAt || new Date().toISOString(),\n    }\n  });\n}\n\nstaticData.seenAdIds = Array.from(seen).slice(-2000);\nreturn fresh;"
+      },
+      "id": "dedup-ads",
+      "name": "Deduplicate New Competitor Ads",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        700,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "append",
+        "documentId": {
+          "__rl": true,
+          "value": "REPLACE_WITH_GOOGLE_SHEET_ID",
+          "mode": "id"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": "LinkedIn Competitor Ads",
+          "mode": "name"
+        },
+        "columns": {
+          "mappingMode": "autoMapInputData",
+          "value": {}
+        }
+      },
+      "id": "append-sheets",
+      "name": "Log to Google Sheets",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [
+        960,
+        200
+      ]
+    },
+    {
+      "parameters": {
+        "channel": "#competitor-intel",
+        "text": "=*New Competitor LinkedIn Ad Detected*\n*Advertiser:* {{ $json.advertiserName }} ({{ $json.adFormat }})\n*Headline:* {{ $json.headline || '(No headline)' }}\n*CTA:* {{ $json.cta || 'N/A' }} | *Active Days:* {{ $json.activeDays || 'N/A' }} | *Impressions (EU):* {{ $json.impressionsRange || 'N/A' }}\n*Landing Page:* {{ $json.landingPageUrl || 'Native Lead Form' }}\n*Ad Library:* {{ $json.adUrl }}"
+      },
+      "id": "slack-alert",
+      "name": "Send Slack Competitor Alert",
+      "type": "n8n-nodes-base.slack",
+      "typeVersion": 2.2,
+      "position": [
+        960,
+        400
+      ]
+    }
+  ],
+  "connections": {
+    "Weekly Monday 8am Trigger": {
+      "main": [
+        [
+          {
+            "node": "Scrape LinkedIn Ad Library (Standby)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Scrape LinkedIn Ad Library (Standby)": {
+      "main": [
+        [
+          {
+            "node": "Deduplicate New Competitor Ads",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Deduplicate New Competitor Ads": {
+      "main": [
+        [
+          {
+            "node": "Log to Google Sheets",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Send Slack Competitor Alert",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "meta": {
+    "templateCredsSetupCompleted": false,
+    "description": "Weekly B2B competitor LinkedIn Ad Library monitor powered by ironclad-data/linkedin-ad-library-scraper (no login or proxy required)."
+  }
+}

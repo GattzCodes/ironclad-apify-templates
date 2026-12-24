@@ -1,7 +1,7 @@
 {
   "mcpServers": {
     "apify-ironclad-data": {
-      "url": "https://mcp.apify.com?tools=ironclad-data/multi-ats-jobs-scraper,ironclad-data/sam-gov-contracts-scraper,ironclad-data/apple-app-store-scraper,ironclad-data/sec-form-d-funding-scraper",
+      "url": "https://mcp.apify.com?tools=ironclad-data/multi-ats-jobs-scraper,ironclad-data/sam-gov-contracts-scraper,ironclad-data/apple-app-store-scraper,ironclad-data/sec-form-d-funding-scraper,ironclad-data/linkedin-ad-library-scraper",
       "headers": {
         "Authorization": "Bearer YOUR_APIFY_TOKEN"
       }
