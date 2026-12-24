@@ -1,0 +1,165 @@
+{
+  "name": "Weekly TikTok Winning Ads Tracker (Creative Center -> Sheets + Slack)",
+  "nodes": [
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "weeks",
+              "weeksInterval": 1,
+              "triggerAtDay": [
+                1
+              ],
+              "triggerAtHour": 9
+            }
+          ]
+        }
+      },
+      "id": "schedule-trigger",
+      "name": "Weekly Monday 9am Trigger",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        200,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.apify.com/v2/acts/ironclad-data~tiktok-creative-center-ads-scraper/run-sync-get-dataset-items",
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "token",
+              "value": "={{ $env.APIFY_TOKEN }}"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "{\"countries\":[\"US\"],\"industries\":[\"Beauty & Personal Care\",\"E-Commerce (Non-app)\"],\"objectives\":[\"Conversions\",\"Product sales\"],\"periodDays\":\"7\",\"sortBy\":\"ctr\",\"maxItems\":25,\"enrichDetails\":true}"
+      },
+      "id": "apify-tiktok-ads",
+      "name": "Run TikTok Creative Center Top Ads Scraper",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        440,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const staticData = $getWorkflowStaticData('global');\nstaticData.seenAdIds = staticData.seenAdIds || [];\nconst seen = new Set(staticData.seenAdIds);\nconst fresh = [];\nfor (const item of $input.all()) {\n  const id = item.json.adId;\n  if (id && !seen.has(id)) {\n    seen.add(id);\n    fresh.push(item);\n  }\n}\nstaticData.seenAdIds = Array.from(seen).slice(-2000);\nreturn fresh;"
+      },
+      "id": "dedup-by-ad-id",
+      "name": "Deduplicate by adId",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        680,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "append",
+        "documentId": {
+          "__rl": true,
+          "value": "YOUR_GOOGLE_SHEET_ID",
+          "mode": "id"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": "TikTok_Winning_Ads",
+          "mode": "name"
+        },
+        "columns": {
+          "mappingMode": "autoMapInputData",
+          "value": {
+            "adId": "={{ $json.adId }}",
+            "brandName": "={{ $json.brandName }}",
+            "adTitle": "={{ $json.adTitle }}",
+            "industryName": "={{ $json.industryName }}",
+            "objectiveName": "={{ $json.objectiveName }}",
+            "ctr": "={{ $json.ctr }}",
+            "likeCount": "={{ $json.likeCount }}",
+            "landingPageDomain": "={{ $json.landingPageDomain }}",
+            "landingPageUrl": "={{ $json.landingPageUrl }}",
+            "videoUrl": "={{ $json.videoUrl }}",
+            "adUrl": "={{ $json.adUrl }}",
+            "scrapedAt": "={{ $json.scrapedAt }}"
+          }
+        }
+      },
+      "id": "append-sheets",
+      "name": "Log to Google Sheets",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [
+        940,
+        220
+      ]
+    },
+    {
+      "parameters": {
+        "channel": "#creative-intel",
+        "text": "=:fire: *New Winning TikTok Ad* ({{ $json.industryName }} · {{ $json.objectiveName }})\\n*Copy:* {{ $json.adTitle }}\\n*CTR:* {{ $json.ctr }} | *Likes:* {{ $json.likeCount }} | *Duration:* {{ $json.videoDurationSecs }}s\\n*Landing Page:* {{ $json.landingPageUrl }}\\n*Creative Center:* {{ $json.adUrl }}"
+      },
+      "id": "slack-alert",
+      "name": "Post Winning Ad to Slack",
+      "type": "n8n-nodes-base.slack",
+      "typeVersion": 2.2,
+      "position": [
+        940,
+        380
+      ]
+    }
+  ],
+  "connections": {
+    "Weekly Monday 9am Trigger": {
+      "main": [
+        [
+          {
+            "node": "Run TikTok Creative Center Top Ads Scraper",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Run TikTok Creative Center Top Ads Scraper": {
+      "main": [
+        [
+          {
+            "node": "Deduplicate by adId",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Deduplicate by adId": {
+      "main": [
+        [
+          {
+            "node": "Log to Google Sheets",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Post Winning Ad to Slack",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  }
+}

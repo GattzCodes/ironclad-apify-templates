@@ -58,6 +58,10 @@ Copy [`mcp/mcp-config.json`](mcp/mcp-config.json) into Claude Desktop, Cursor, o
 - **Apple App Store ASO:** [US Top Free Productivity Apps & ASO Metadata](https://apify.com/ironclad-data/us-top-free-productivity-apps-aso) · [1–3 Star Pain-Point & Version Review Audit](https://apify.com/ironclad-data/competitor-negative-review-pain-point-audit) · [ASO Keyword Search & Pricing Benchmarks](https://apify.com/ironclad-data/aso-keyword-search-pricing-benchmarks)
 - **SEC Form D Funding:** [Newly Funded Tech & AI Startups ($1M+)](https://apify.com/ironclad-data/newly-funded-tech-ai-startups-1m-plus) · [New Operating Startup Seed/Series A Offerings](https://apify.com/ironclad-data/new-operating-startup-seed-series-a-offerings) · [CA & NY Newly Funded Startups](https://apify.com/ironclad-data/california-new-york-funded-startups-form-d)
 
+- **TikTok Creative Center Top Ads:** [DTC E-Commerce & Beauty Winning Ads (US)](https://apify.com/ironclad-data/tiktok-dtc-ecommerce-winning-ads) · [Mobile App Install & SaaS Top Ads (US/GB)](https://apify.com/ironclad-data/tiktok-app-install-saas-top-ads) · [EU & UK High-CTR Brand Ads (DE/FR/GB)](https://apify.com/ironclad-data/tiktok-eu-uk-high-ctr-brand-ads)
+  - n8n workflow: [`n8n/tiktok-ad-library-winning-ads-tracker.json`](n8n/tiktok-ad-library-winning-ads-tracker.json)
+  - Clay recipe: [`clay/tiktok-ad-library-brand-intel.md`](clay/tiktok-ad-library-brand-intel.md)
+
 ## License
 
 MIT — see [LICENSE](LICENSE).
