@@ -1,0 +1,259 @@
+{
+  "name": "SEC Form D Daily Newly Funded Startups -> Google Sheets & Slack",
+  "nodes": [
+    {
+      "parameters": {
+        "content": "## Setup\n1. **Apify credential (Header Auth):** Open *Fetch SEC Form D Startups*, set Authentication to Generic Credential Type -> Header Auth, and create **Apify API token** (`Authorization` = `Bearer <YOUR_APIFY_TOKEN>`).\n2. Customize `minAmountSold`, `industryGroups`, or `states` in the JSON body (`excludePooledFunds: true` filters out hedge, PE, and VC funds automatically).\n3. Connect your **Google Sheets** and **Slack** credentials and set target Sheet ID / Slack channel.\n\nActor: https://apify.com/ironclad-data/sec-form-d-funding-scraper",
+        "height": 360,
+        "width": 440
+      },
+      "id": "note-setup",
+      "name": "Setup notes",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -460,
+        -100
+      ]
+    },
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "cronExpression",
+              "expression": "30 8 * * 1-5"
+            }
+          ]
+        }
+      },
+      "id": "trigger-daily",
+      "name": "Weekdays at 08:30",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        0,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://ironclad-data-1--sec-form-d-funding-scraper.apify.actor/search",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "{\n  \"daysBack\": 7,\n  \"excludePooledFunds\": true,\n  \"minAmountSold\": 1000000,\n  \"maxResults\": 50\n}",
+        "options": {
+          "timeout": 120000
+        }
+      },
+      "id": "http-formd",
+      "name": "Fetch SEC Form D Startups",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        240,
+        0
+      ],
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "REPLACE_WITH_APIFY_CREDENTIAL_ID",
+          "name": "Apify API token"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "fieldToSplitOut": "filings",
+        "options": {}
+      },
+      "id": "split-filings",
+      "name": "Split filings",
+      "type": "n8n-nodes-base.splitOut",
+      "typeVersion": 1,
+      "position": [
+        480,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const staticData = $getWorkflowStaticData('global');\nif (!Array.isArray(staticData.seenAccessions)) staticData.seenAccessions = [];\nconst seen = new Set(staticData.seenAccessions);\nconst fresh = [];\nfor (const item of $input.all()) {\n  const id = item.json.accessionNumber;\n  if (!id || seen.has(id)) continue;\n  seen.add(id);\n  const f = item.json;\n  const sold = f.totalAmountSold ? `$${Number(f.totalAmountSold).toLocaleString()}` : 'N/A';\n  const offering = f.totalOfferingAmount ? `$${Number(f.totalOfferingAmount).toLocaleString()}` : 'N/A';\n  fresh.push({\n    json: {\n      accessionNumber: f.accessionNumber,\n      filingDate: f.filingDate || '',\n      companyName: f.companyName || '',\n      industryGroup: f.industryGroup || '',\n      totalAmountSold: f.totalAmountSold ?? '',\n      totalOfferingAmount: f.totalOfferingAmount ?? '',\n      investors: f.totalNumberAlreadyInvested ?? '',\n      leadExecutiveName: f.leadExecutiveName || '',\n      leadExecutiveRole: f.leadExecutiveRole || '',\n      city: f.city || '',\n      state: f.state || '',\n      secFilingUrl: f.secFilingUrl || '',\n      alertText: `New Form D: *${f.companyName}* (${f.industryGroup || 'Operating Startup'}) raised ${sold} / ${offering} | Exec: ${f.leadExecutiveName || 'N/A'} (${f.city || ''}, ${f.state || ''}) | ${f.secFilingUrl || ''}`,\n    },\n  });\n}\nstaticData.seenAccessions = Array.from(seen).slice(-3000);\nreturn fresh;"
+      },
+      "id": "dedup-format",
+      "name": "Dedup & Format Startups",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        720,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "id": "has-acc",
+              "leftValue": "={{ $json.accessionNumber }}",
+              "rightValue": "",
+              "operator": {
+                "type": "string",
+                "operation": "notEmpty"
+              }
+            }
+          ],
+          "combinator": "and"
+        }
+      },
+      "id": "if-new",
+      "name": "Any new startups?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        960,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "append",
+        "documentId": {
+          "__rl": true,
+          "value": "REPLACE_WITH_GOOGLE_SHEET_ID",
+          "mode": "id"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": "Funded_Startups",
+          "mode": "name"
+        },
+        "columns": {
+          "mappingMode": "autoMapInputData",
+          "value": {}
+        },
+        "options": {}
+      },
+      "id": "sheets-append",
+      "name": "Append to Google Sheets",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [
+        1220,
+        -100
+      ]
+    },
+    {
+      "parameters": {
+        "select": "channel",
+        "channelId": {
+          "__rl": true,
+          "value": "REPLACE_WITH_SLACK_CHANNEL_ID",
+          "mode": "id"
+        },
+        "text": "={{ $json.alertText }}",
+        "otherOptions": {}
+      },
+      "id": "slack-alert",
+      "name": "Post Startup Alert to Slack",
+      "type": "n8n-nodes-base.slack",
+      "typeVersion": 2.3,
+      "position": [
+        1220,
+        60
+      ]
+    },
+    {
+      "parameters": {},
+      "id": "noop-none",
+      "name": "No new filings today",
+      "type": "n8n-nodes-base.noOp",
+      "typeVersion": 1,
+      "position": [
+        1220,
+        220
+      ]
+    }
+  ],
+  "connections": {
+    "Weekdays at 08:30": {
+      "main": [
+        [
+          {
+            "node": "Fetch SEC Form D Startups",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Fetch SEC Form D Startups": {
+      "main": [
+        [
+          {
+            "node": "Split filings",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Split filings": {
+      "main": [
+        [
+          {
+            "node": "Dedup & Format Startups",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Dedup & Format Startups": {
+      "main": [
+        [
+          {
+            "node": "Any new startups?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Any new startups?": {
+      "main": [
+        [
+          {
+            "node": "Append to Google Sheets",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Post Startup Alert to Slack",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "No new filings today",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "pinData": {},
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "active": false
+}

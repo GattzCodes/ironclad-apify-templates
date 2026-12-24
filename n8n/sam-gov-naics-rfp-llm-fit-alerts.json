@@ -1,0 +1,322 @@
+{
+  "name": "SAM.gov Daily NAICS RFP Alerts + LLM Fit Scoring -> Sheets & Slack",
+  "nodes": [
+    {
+      "parameters": {
+        "content": "## Setup\n1. **Apify credential (Header Auth):** Open *Fetch SAM.gov RFPs*, set Authentication to Generic Credential Type -> Header Auth, and create **Apify API token** (`Authorization` = `Bearer <YOUR_APIFY_TOKEN>`).\n2. **LLM credential (Header Auth):** Open *Score RFP Fit with LLM*, set Authentication to Generic Credential Type -> Header Auth, and create **LLM API token** (`Authorization` = `Bearer <YOUR_OPENAI_OR_LLM_API_KEY>`). Edit the capability statement inside the prompt body.\n3. **Google Sheets & Slack:** Connect your credentials and select your target Sheet and Slack channel.\n4. Edit `naicsCodes` / `setAsideCodes` in *Fetch SAM.gov RFPs* to match your GovCon profile.\n\nActor: https://apify.com/ironclad-data/sam-gov-contracts-scraper",
+        "height": 420,
+        "width": 460
+      },
+      "id": "note-setup",
+      "name": "Setup notes",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -480,
+        -120
+      ]
+    },
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "cronExpression",
+              "expression": "0 8 * * 1-5"
+            }
+          ]
+        }
+      },
+      "id": "trigger-daily",
+      "name": "Weekdays at 08:00",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        0,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://ironclad-data-1--sam-gov-contracts-scraper.apify.actor/opportunities",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "{\n  \"naicsCodes\": [\n    \"541512\",\n    \"541519\"\n  ],\n  \"activeOnly\": true,\n  \"postedWithinDays\": 7,\n  \"maxOpportunities\": 25\n}",
+        "options": {
+          "timeout": 120000
+        }
+      },
+      "id": "http-sam",
+      "name": "Fetch SAM.gov RFPs",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        240,
+        0
+      ],
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "REPLACE_WITH_APIFY_CREDENTIAL_ID",
+          "name": "Apify API token"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "fieldToSplitOut": "opportunities",
+        "options": {}
+      },
+      "id": "split-opps",
+      "name": "Split opportunities",
+      "type": "n8n-nodes-base.splitOut",
+      "typeVersion": 1,
+      "position": [
+        480,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const staticData = $getWorkflowStaticData('global');\nif (!Array.isArray(staticData.seenNoticeIds)) staticData.seenNoticeIds = [];\nconst seen = new Set(staticData.seenNoticeIds);\nconst fresh = [];\nfor (const item of $input.all()) {\n  const id = item.json.noticeId || item.json.solicitationNumber;\n  if (!id || seen.has(id)) continue;\n  seen.add(id);\n  fresh.push(item);\n}\nstaticData.seenNoticeIds = Array.from(seen).slice(-2000);\nreturn fresh;"
+      },
+      "id": "dedup-opps",
+      "name": "Keep only new noticeIds",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        720,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "id": "has-notice",
+              "leftValue": "={{ $json.noticeId }}",
+              "rightValue": "",
+              "operator": {
+                "type": "string",
+                "operation": "notEmpty"
+              }
+            }
+          ],
+          "combinator": "and"
+        }
+      },
+      "id": "if-new",
+      "name": "Any new RFPs?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        960,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.openai.com/v1/chat/completions",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ model: \"gpt-4o-mini\", response_format: { type: \"json_object\" }, messages: [ { role: \"system\", content: \"You are a GovCon capture analyst. Score federal RFP fit from 1-10 for a small business specializing in cloud, cybersecurity, and custom software engineering (NAICS 541512/541519). Return strict JSON: {\\\"fitScore\\\": number, \\\"tier\\\": \\\"HIGH\\\"|\\\"MEDIUM\\\"|\\\"LOW\\\", \\\"reason\\\": string}.\" }, { role: \"user\", content: \"Title: \" + $json.title + \"\\nAgency: \" + ($json.department || $json.agency || \"\") + \"\\nNAICS: \" + ($json.naicsCode || \"\") + \"\\nSet-Aside: \" + ($json.setAside || \"None\") + \"\\nDeadline: \" + ($json.responseDeadline || \"N/A\") } ] }) }}",
+        "options": {
+          "timeout": 60000
+        }
+      },
+      "id": "http-llm",
+      "name": "Score RFP Fit with LLM",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1200,
+        -80
+      ],
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "REPLACE_WITH_LLM_CREDENTIAL_ID",
+          "name": "LLM API token"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "const out = [];\nconst opps = $('Any new RFPs?').all();\nconst scores = $input.all();\nfor (let i = 0; i < scores.length; i++) {\n  const opp = (opps[i] && opps[i].json) || {};\n  let parsed = { fitScore: 0, tier: 'LOW', reason: 'Parse error' };\n  try {\n    const txt = scores[i].json.choices?.[0]?.message?.content || '{}';\n    parsed = JSON.parse(txt);\n  } catch (e) {}\n  const row = {\n    noticeId: opp.noticeId || '',\n    title: opp.title || '',\n    agency: opp.department || opp.agency || '',\n    naicsCode: opp.naicsCode || '',\n    setAside: opp.setAside || '',\n    responseDeadline: opp.responseDeadline || '',\n    fitScore: parsed.fitScore ?? 0,\n    tier: parsed.tier || 'LOW',\n    fitReason: parsed.reason || '',\n    samUrl: opp.url || opp.uiLink || '',\n    alertText: `[Fit ${parsed.fitScore}/10 - ${parsed.tier}] ${opp.title} (${opp.naicsCode || 'N/A'}) | Due: ${opp.responseDeadline || 'N/A'} | ${parsed.reason} | ${opp.url || opp.uiLink || ''}`,\n  };\n  out.push({ json: row });\n}\nreturn out;"
+      },
+      "id": "format-scored",
+      "name": "Merge RFP + Fit Score",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1440,
+        -80
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "append",
+        "documentId": {
+          "__rl": true,
+          "value": "REPLACE_WITH_GOOGLE_SHEET_ID",
+          "mode": "id"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": "SAM_RFPs",
+          "mode": "name"
+        },
+        "columns": {
+          "mappingMode": "autoMapInputData",
+          "value": {}
+        },
+        "options": {}
+      },
+      "id": "sheets-append",
+      "name": "Append to Google Sheets",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [
+        1680,
+        -160
+      ]
+    },
+    {
+      "parameters": {
+        "select": "channel",
+        "channelId": {
+          "__rl": true,
+          "value": "REPLACE_WITH_SLACK_CHANNEL_ID",
+          "mode": "id"
+        },
+        "text": "={{ $json.alertText }}",
+        "otherOptions": {}
+      },
+      "id": "slack-alert",
+      "name": "Post Scored RFP to Slack",
+      "type": "n8n-nodes-base.slack",
+      "typeVersion": 2.3,
+      "position": [
+        1680,
+        40
+      ]
+    },
+    {
+      "parameters": {},
+      "id": "noop-none",
+      "name": "No new RFPs today",
+      "type": "n8n-nodes-base.noOp",
+      "typeVersion": 1,
+      "position": [
+        1200,
+        140
+      ]
+    }
+  ],
+  "connections": {
+    "Weekdays at 08:00": {
+      "main": [
+        [
+          {
+            "node": "Fetch SAM.gov RFPs",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Fetch SAM.gov RFPs": {
+      "main": [
+        [
+          {
+            "node": "Split opportunities",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Split opportunities": {
+      "main": [
+        [
+          {
+            "node": "Keep only new noticeIds",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Keep only new noticeIds": {
+      "main": [
+        [
+          {
+            "node": "Any new RFPs?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Any new RFPs?": {
+      "main": [
+        [
+          {
+            "node": "Score RFP Fit with LLM",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "No new RFPs today",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Score RFP Fit with LLM": {
+      "main": [
+        [
+          {
+            "node": "Merge RFP + Fit Score",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Merge RFP + Fit Score": {
+      "main": [
+        [
+          {
+            "node": "Append to Google Sheets",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Post Scored RFP to Slack",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "pinData": {},
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "active": false
+}

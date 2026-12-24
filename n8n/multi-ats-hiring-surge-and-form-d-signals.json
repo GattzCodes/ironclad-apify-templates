@@ -1,0 +1,238 @@
+{
+  "name": "B2B Buying Intent: SEC Form D Funded Startups + Multi-ATS Hiring Surge -> Sheets",
+  "nodes": [
+    {
+      "parameters": {
+        "content": "## Setup\nCombines TWO high-intent B2B buying signals into one Google Sheet:\n1. **Fresh Funding:** Pulls newly funded operating startups ($1M+ raised, pooled funds excluded) from SEC EDGAR Form D.\n2. **Live Hiring Surge:** Checks Greenhouse, Lever, Ashby & SmartRecruiters public boards for open roles at each newly funded company.\n\n**Credentials:** Create one Header Auth credential named **Apify API token** (`Authorization` = `Bearer <YOUR_APIFY_TOKEN>`) and connect your Google Sheets account.\n\nActors:\n- https://apify.com/ironclad-data/sec-form-d-funding-scraper\n- https://apify.com/ironclad-data/multi-ats-jobs-scraper",
+        "height": 400,
+        "width": 460
+      },
+      "id": "note-setup",
+      "name": "Setup notes",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -480,
+        -120
+      ]
+    },
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "cronExpression",
+              "expression": "0 9 * * 1-5"
+            }
+          ]
+        }
+      },
+      "id": "trigger-daily",
+      "name": "Weekdays at 09:00",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        0,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://ironclad-data-1--sec-form-d-funding-scraper.apify.actor/search",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "{\n  \"daysBack\": 7,\n  \"excludePooledFunds\": true,\n  \"minAmountSold\": 1000000,\n  \"maxResults\": 25\n}",
+        "options": {
+          "timeout": 120000
+        }
+      },
+      "id": "http-formd",
+      "name": "1. Fetch Funded Startups (Form D)",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        240,
+        0
+      ],
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "REPLACE_WITH_APIFY_CREDENTIAL_ID",
+          "name": "Apify API token"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "fieldToSplitOut": "filings",
+        "options": {}
+      },
+      "id": "split-filings",
+      "name": "Split filings",
+      "type": "n8n-nodes-base.splitOut",
+      "typeVersion": 1,
+      "position": [
+        460,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const staticData = $getWorkflowStaticData('global');\nif (!Array.isArray(staticData.seenAccessions)) staticData.seenAccessions = [];\nconst seen = new Set(staticData.seenAccessions);\nconst out = [];\nfor (const item of $input.all()) {\n  const f = item.json;\n  if (!f.accessionNumber || seen.has(f.accessionNumber)) continue;\n  seen.add(f.accessionNumber);\n  const slug = String(f.companyName || '')\n    .toLowerCase()\n    .replace(/\\b(inc|llc|corp|corporation|co|ltd|labs|technologies|tech|holdings|group)\\b/g, '')\n    .replace(/[^a-z0-9]+/g, '')\n    .trim();\n  if (!slug) continue;\n  out.push({\n    json: {\n      ...f,\n      candidateCompanies: [`greenhouse:${slug}`, `ashby:${slug}`, `lever:${slug}`],\n    },\n  });\n}\nstaticData.seenAccessions = Array.from(seen).slice(-3000);\nreturn out;"
+      },
+      "id": "prep-slugs",
+      "name": "Dedup & Build ATS Slugs",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        680,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://ironclad-data-1--multi-ats-jobs-scraper.apify.actor/jobs",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ companies: $json.candidateCompanies, postedWithinDays: 30, maxTotalJobs: 20 }) }}",
+        "options": {
+          "timeout": 60000
+        }
+      },
+      "id": "http-ats",
+      "name": "2. Check Open Roles (Multi-ATS)",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        920,
+        0
+      ],
+      "continueOnFail": true,
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "REPLACE_WITH_APIFY_CREDENTIAL_ID",
+          "name": "Apify API token"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "const startups = $('Dedup & Build ATS Slugs').all();\nconst atsResults = $input.all();\nconst rows = [];\nfor (let i = 0; i < startups.length; i++) {\n  const s = startups[i].json;\n  const jobs = (atsResults[i]?.json?.jobs) || [];\n  const openRoleCount = jobs.length;\n  const sampleTitles = jobs.slice(0, 5).map(j => j.title).join('; ');\n  rows.push({\n    json: {\n      filingDate: s.filingDate || '',\n      companyName: s.companyName || '',\n      industryGroup: s.industryGroup || '',\n      totalAmountSold: s.totalAmountSold ?? '',\n      totalOfferingAmount: s.totalOfferingAmount ?? '',\n      leadExecutiveName: s.leadExecutiveName || '',\n      city: s.city || '',\n      state: s.state || '',\n      openRoleCount,\n      hiringSignal: openRoleCount >= 3 ? 'HOT_HIRING_SURGE' : (openRoleCount > 0 ? 'ACTIVE_HIRING' : 'FUNDED_ONLY'),\n      sampleOpenRoles: sampleTitles,\n      secFilingUrl: s.secFilingUrl || '',\n    },\n  });\n}\nreturn rows;"
+      },
+      "id": "merge-signals",
+      "name": "Combine Funding + Hiring Signal",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1160,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "append",
+        "documentId": {
+          "__rl": true,
+          "value": "REPLACE_WITH_GOOGLE_SHEET_ID",
+          "mode": "id"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": "Buying_Intent_Leads",
+          "mode": "name"
+        },
+        "columns": {
+          "mappingMode": "autoMapInputData",
+          "value": {}
+        },
+        "options": {}
+      },
+      "id": "sheets-append",
+      "name": "Append Intent Leads to Sheets",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [
+        1400,
+        0
+      ]
+    }
+  ],
+  "connections": {
+    "Weekdays at 09:00": {
+      "main": [
+        [
+          {
+            "node": "1. Fetch Funded Startups (Form D)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "1. Fetch Funded Startups (Form D)": {
+      "main": [
+        [
+          {
+            "node": "Split filings",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Split filings": {
+      "main": [
+        [
+          {
+            "node": "Dedup & Build ATS Slugs",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Dedup & Build ATS Slugs": {
+      "main": [
+        [
+          {
+            "node": "2. Check Open Roles (Multi-ATS)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "2. Check Open Roles (Multi-ATS)": {
+      "main": [
+        [
+          {
+            "node": "Combine Funding + Hiring Signal",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Combine Funding + Hiring Signal": {
+      "main": [
+        [
+          {
+            "node": "Append Intent Leads to Sheets",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "pinData": {},
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "active": false
+}
